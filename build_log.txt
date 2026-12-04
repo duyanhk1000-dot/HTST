@@ -1,0 +1,92 @@
+﻿pyinstaller : 379 INFO: PyInstaller: 6.22.2, contrib hooks: 2026.7
+At line:1 char:166
++ ... _soan_thao; pyinstaller --onefile --windowed --name HTST src/main.py  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (379 INFO: PyIns...b hooks: 2026.7:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+380 INFO: Python: 3.13.15
+433 INFO: Platform: Windows-10-10.0.19044-SP0
+433 INFO: Python environment: C:\Users\Duyk2\AppData\Local\Programs\Python\Python313
+434 INFO: wrote C:\Users\Duyk2\Desktop\Ho_tro_soan_thao\HTST.spec
+454 INFO: Module search paths (PYTHONPATH):
+['C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Scripts\\pyinstaller.exe',
+ 'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\python313.zip',
+ 'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\DLLs',
+ 'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib',
+ 'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313',
+ 'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages',
+ 'C:\\Users\\Duyk2\\Desktop\\Ho_tro_soan_thao']
+1441 INFO: checking Analysis
+1441 INFO: Building Analysis because Analysis-00.toc is non existent
+1441 INFO: Looking for Python shared library...
+1442 INFO: Using Python shared library: C:\Users\Duyk2\AppData\Local\Programs\Python\Python313\python313.dll
+1443 INFO: Running Analysis Analysis-00.toc
+1443 INFO: Target bytecode optimization level: 0
+1443 INFO: Initializing module dependency graph...
+1447 INFO: Initializing module graph hook caches...
+1554 INFO: Analyzing modules for base_library.zip ...
+3944 INFO: Processing standard module hook 'hook-math.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+4733 INFO: Processing standard module hook 'hook-encodings.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+8273 INFO: Processing standard module hook 'hook-pickle.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+12354 INFO: Processing standard module hook 'hook-heapq.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+13522 INFO: Caching module dependency graph...
+13629 INFO: Analyzing C:\Users\Duyk2\Desktop\Ho_tro_soan_thao\src\main.py
+13646 INFO: Processing standard module hook 'hook-PySide6.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+14037 INFO: Processing standard module hook 'hook-shiboken6.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+14586 INFO: Processing standard module hook 'hook-PySide6.QtNetwork.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+19646 INFO: Processing standard module hook 'hook-PySide6.QtCore.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+26753 INFO: Processing standard module hook 'hook-PySide6.QtWidgets.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+34316 INFO: Processing standard module hook 'hook-PySide6.QtGui.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+76345 INFO: Processing module hooks (post-graph stage)...
+76405 INFO: Performing binary vs. data reclassification (123 entries)
+78458 INFO: Looking for ctypes DLLs
+78480 INFO: Analyzing run-time hooks ...
+78485 INFO: Including run-time hook 'pyi_rth_inspect.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+78525 INFO: Including run-time hook 'pyi_rth_pyside6.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks\\rthooks'
+78547 INFO: Processing pre-find-module-path hook 'hook-_pyi_rth_utils.py' from 'C:\\Users\\Duyk2\\AppData\\Local\\Progr
+ams\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks\\pre_find_module_path'
+78565 INFO: Processing standard module hook 'hook-_pyi_rth_utils.py' from 
+'C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PyInstaller\\hooks'
+78605 INFO: Creating base_library.zip...
+78654 INFO: Looking for dynamic libraries
+79020 INFO: Extra DLL search directories (AddDllDirectory): 
+['C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\shiboken6']
+79020 INFO: Extra DLL search directories (PATH): 
+['C:\\Users\\Duyk2\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\PySide6']
+81753 INFO: Warnings written to C:\Users\Duyk2\Desktop\Ho_tro_soan_thao\build\HTST\warn-HTST.txt
+81863 INFO: Graph cross-reference written to C:\Users\Duyk2\Desktop\Ho_tro_soan_thao\build\HTST\xref-HTST.html
+82062 INFO: checking PYZ
+82063 INFO: Building PYZ because PYZ-00.toc is non existent
+82063 INFO: Building PYZ (ZlibArchive) C:\Users\Duyk2\Desktop\Ho_tro_soan_thao\build\HTST\PYZ-00.pyz
+82400 INFO: Building PYZ (ZlibArchive) C:\Users\Duyk2\Desktop\Ho_tro_soan_thao\build\HTST\PYZ-00.pyz completed 
+successfully.
+82429 INFO: checking PKG
+82429 INFO: Building PKG because PKG-00.toc is non existent
+82429 INFO: Building PKG (CArchive) HTST.pkg
+103758 INFO: Building PKG (CArchive) HTST.pkg completed successfully.
+103768 INFO: Bootloader C:\Users\Duyk2\AppData\Local\Programs\Python\Python313\Lib\site-packages\PyInstaller\bootloader
+\Windows-64bit-intel\runw.exe
+103768 INFO: checking EXE
+103768 INFO: Building EXE because EXE-00.toc is non existent
+103768 INFO: Building EXE from EXE-00.toc
+103768 INFO: Copying bootloader EXE to C:\Users\Duyk2\Desktop\Ho_tro_soan_thao\dist\HTST.exe
+107613 INFO: Copying icon to EXE
+107723 INFO: Copying 0 resources to EXE
+107723 INFO: Embedding manifest in EXE
+107819 INFO: Appending PKG archive to EXE
+108289 INFO: Fixing EXE headers
+109532 INFO: Building EXE from EXE-00.toc completed successfully.
+109547 INFO: Build complete! The results are available in: C:\Users\Duyk2\Desktop\Ho_tro_soan_thao\dist
