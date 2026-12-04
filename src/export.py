@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-Export module - Generate Word documents from templates
+Export module v4.0 - Generate Word documents from drafts
+SRS v4.0: Use Output Text for rendering, preserve formatting, log export_history
 """
 import logging
 import json
+import shutil
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Any, List, Optional
@@ -11,7 +13,8 @@ from typing import Dict, Any, List, Optional
 from docx import Document as DocxDocument
 from docxtpl import DocxTemplate
 
-from db import get_document, get_dossier_fields
+from templates import get_template, get_template_fields
+from documents import get_document_manager, DocumentManager
 from config import OUTPUTS_DIR
 
 logger = logging.getLogger('htst.export')
@@ -22,254 +25,209 @@ class ExportError(Exception):
     pass
 
 
-def generate_word_document(
-    document_id: int,
-    dossier_id: int,
-    output_filename: str = None
+def export_draft(
+    draft_id: int,
+    template_id: int = None,
+    output_filename: str = None,
+    document_manager: DocumentManager = None
 ) -> Path:
     """
-    Xuất văn bản Word từ template
+    Xuất văn bản Word từ bản nháp (draft)
+    
+    SRS v4.0: 
+    - Uses Output Text (ưu tiên) thay vì Source Value
+    - Preserves formatting (docxtpl)
+    - Logs to export_history
     
     Args:
-        document_id: ID của văn bản
-        dossier_id: ID của hồ sơ
+        draft_id: ID của bản nháp
+        template_id: ID mẫu (optional, will be loaded from draft)
         output_filename: Tên file xuất (tùy chọn)
+        document_manager: DocumentManager instance
         
     Returns:
         Đường dẫn đến file đã xuất
     """
-    # Get document and template info
-    doc_info = get_document(document_id)
-    if not doc_info:
-        raise ExportError(f"Không tìm thấy văn bản với ID {document_id}")
+    dm = document_manager or get_document_manager()
     
-    template_path = Path(doc_info['template_path'])
+    # Get draft info
+    draft = dm.get_draft(draft_id)
+    if not draft:
+        raise ExportError(f"Khong tim thay ban nhap voi ID {draft_id}")
+    
+    # Get template
+    if template_id is None:
+        template_id = draft.template_id
+    
+    template = get_template(template_id)
+    if not template:
+        raise ExportError(f"Khong tim thay mau voi ID {template_id}")
+    
+    template_path = Path(template['full_path'])
     if not template_path.exists():
-        raise ExportError(f"Template không tồn tại: {template_path}")
+        raise ExportError(f"Template file khong ton tai: {template_path}")
     
-    # Get field values for this dossier
-    field_values = get_dossier_fields(dossier_id)
+    # Get field values for this draft (using Output Text)
+    field_values = dm.get_draft_field_values(draft_id)
     
-    # Load template context with computed fields
-    context = build_context(field_values, doc_info.get('field_schema'))
+    # Build context with Output Text
+    context = build_context_from_draft(field_values)
     
-    # Generate output filename if not provided
+    # Generate output filename
     if not output_filename:
-        output_filename = generate_default_filename(doc_info, dossier_id)
+        output_filename = generate_draft_filename(draft, template)
     
     output_path = OUTPUTS_DIR / output_filename
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
     
     try:
-        # Render template with docxtpl
+        # Render template with docxtpl (preserves formatting)
         tpl = DocxTemplate(str(template_path))
         tpl.render(context)
         tpl.save(str(output_path))
         
-        logger.info(f"Exported document to: {output_path}")
+        logger.info(f"Exported draft {draft_id} to: {output_path}")
+        
+        # Log to export_history
+        dm.log_export(draft_id, template_id, str(output_path))
+        
+        # Update draft status to completed
+        dm.update_draft(draft_id, status='completed')
         
         return output_path
         
     except Exception as e:
-        logger.error(f"Error exporting document: {e}")
-        raise ExportError(f"Không thể xuất văn bản: {e}")
+        logger.error(f"Error exporting draft {draft_id}: {e}")
+        raise ExportError(f"Khong the xuat van ban: {e}")
 
 
-def build_context(field_values: Dict[str, Any], schema_json: str = None) -> Dict[str, Any]:
+def build_context_from_draft(field_values: List[Dict]) -> Dict[str, Any]:
     """
-    Xây dựng ngữ cảnh cho template rendering
+    Xay dung ngu canh cho template rendering tu draft field values.
+    
+    SRS v4.0: Uu tien Output Text, fallback ve Source Value
     
     Args:
-        field_values: Dictionary các giá trị trường
-        schema_json: JSON schema của template
+        field_values: List of dicts from draft_field_values with field metadata
         
     Returns:
         Context dictionary cho docxtpl
     """
     context = {}
     
-    # Add all field values
-    for key, value in field_values.items():
-        context[key] = value
-    
-    # Parse schema to add derived fields
-    if schema_json:
-        try:
-            schema = json.loads(schema_json)
-            
-            # Find date and currency fields for derivation
-            for field in schema.get('fields', []):
-                key = field['key']
-                
-                # Calculate derived fields
-                if key.endswith('_chu') and key.replace('_chu', '') in context:
-                    source_key = key.replace('_chu', '')
-                    context[key] = number_to_vi_text(context[source_key])
-                
-                elif key.endswith('_dai'):
-                    source_key = key.replace('_dai', '')
-                    if source_key in context:
-                        context[key] = format_date_long(context[source_key])
-                
-                elif key.endswith('_fmt'):
-                    source_key = key.replace('_fmt', '')
-                    if source_key in context:
-                        context[key] = format_date_short(context[source_key])
-                        
-        except Exception as e:
-            logger.warning(f"Could not parse field schema: {e}")
+    for fv in field_values:
+        internal_key = fv.get('internal_key')
+        if not internal_key:
+            continue
+        
+        # Use Output Text if customized and not empty, else Source Value
+        output_text = fv.get('output_text', '')
+        source_value = fv.get('source_value', '')
+        output_is_customized = fv.get('output_is_customized', 0)
+        
+        if output_is_customized and output_text:
+            value = output_text
+        elif output_text:
+            value = output_text
+        else:
+            value = source_value
+        
+        context[internal_key] = value
+        
+        # Also add with label (without {{ }}) for convenience
+        label = fv.get('label', '')
+        if label:
+            clean_label = label.replace('{{', '').replace('}}', '').strip()
+            if clean_label != internal_key:
+                context[clean_label] = value
     
     return context
 
 
-def generate_default_filename(doc_info: Dict, dossier_id: int) -> str:
+def generate_draft_filename(draft: Any, template: Dict) -> str:
     """
-    Tạo tên file mặc định theo quy tắc:
-    {{ten_van_ban}}_{{ma_ho_so}}_{{ngay_xuat}}.docx
+    Tao ten file mac dinh cho draft export.
+    
+    Format: {template_name}_{draft_name}_{date}.docx
     """
-    from db import get_dossier
-    from config import CONFIG
-    
-    dossier = get_dossier(dossier_id)
-    if not dossier:
-        folder_code = "HS_UNKNOWN"
-    else:
-        folder_code = dossier['code']
-    
     today = datetime.now().strftime("%Y%m%d")
-    doc_title = doc_info.get('doc_title', 'Van ban')
     
-    # Sanitize filename (remove invalid characters)
-    safe_title = ''.join(c if c.isalnum() or c in '-_ ' else '' for c in doc_title)
-    safe_title = safe_title.strip()[:50]  # Limit length
+    # Sanitize template name
+    safe_template = ''.join(c if c.isalnum() or c in '-_ ' else '' for c in template['name'])
+    safe_template = safe_template.strip()[:50]
     
-    return f"{safe_title}_{folder_code}_{today}.docx"
+    # Sanitize draft name
+    safe_draft = ''.join(c if c.isalnum() or c in '-_ ' else '' for c in draft.name)
+    safe_draft = safe_draft.strip()[:50]
+    
+    return f"{safe_template}_{safe_draft}_{today}.docx"
 
 
-def validate_required_fields(template_schema: str, field_values: Dict) -> tuple[bool, List[str]]:
+def validate_draft_fields(draft_id: int, document_manager: DocumentManager = None) -> tuple[bool, List[str]]:
     """
-    Kiểm tra các trường bắt buộc trong template
+    Kiem tra cac truong bat buoc trong draft.
     
-    Args:
-        template_schema: JSON schema của template
-        field_values: Giá trị các trường hiện có
-        
     Returns:
         (is_valid, list_of_errors)
     """
+    dm = document_manager or get_document_manager()
+    
     errors = []
     
     try:
-        schema = json.loads(template_schema)
+        field_values = dm.get_draft_field_values(draft_id)
         
-        for field in schema.get('fields', []):
-            key = field['key']
-            
-            # Skip derived fields
-            if any(key.endswith(suf) for suf in ('_chu', '_dai', '_fmt')):
+        for fv in field_values:
+            # Skip derived fields (handled automatically)
+            internal_key = fv.get('internal_key', '')
+            if any(internal_key.endswith(suf) for suf in ('_chu', '_dai', '_fmt')):
                 continue
                 
-            is_required = field.get('required', False)
-            value = field_values.get(key)
+            is_required = fv.get('required', 0)
             
-            if is_required and not value:
-                label = field.get('label', key)
-                errors.append(f"Thiếu trường bắt buộc: {label}")
+            # Check if has value (Output Text preferred, then Source Value)
+            output_text = fv.get('output_text', '')
+            source_value = fv.get('source_value', '')
+            has_value = bool(output_text or source_value)
+            
+            if is_required and not has_value:
+                label = fv.get('label', internal_key)
+                errors.append(f"Thieu truong bat buoc: {label}")
                 
     except Exception as e:
-        logger.error(f"Error validating fields: {e}")
-        errors.append("Lỗi kiểm tra trường dữ liệu")
+        logger.error(f"Error validating draft fields: {e}")
+        errors.append("Loi kiem tra truong du lieu")
         return False, errors
     
     return len(errors) == 0, errors
 
 
-def number_to_vi_text(number: Any) -> str:
-    """
-    Chuyển số thành chữ tiếng Việt
-    """
-    try:
-        num = float(number) if isinstance(number, str) else number
-        # In a real app, implement full number-to-text conversion
-        # For now, return simple representation
-        return f"{num:,.0f} đồng"
-    except:
-        return str(number)
-
-
-def format_date_long(date_str: str) -> str:
-    """
-    Định dạng ngày dài tiếng Việt
-    Ví dụ: "ngày 15 tháng 12 năm 2026"
-    """
-    try:
-        months = ['', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 
-                  'bảy', 'tám', 'chín', 'mười', 'mười một', 'mười hai']
-        
-        parts = date_str.split('/')
-        if len(parts) != 3:
-            return date_str
-            
-        day = int(parts[0])
-        month = int(parts[1])
-        year = int(parts[2])
-        
-        return f"ngày {day} tháng {months[month]} năm {year}"
-    except:
-        return date_str
-
-
-def format_date_short(date_str: str) -> str:
-    """
-    Định dạng ngày ngắn (giữ nguyên hoặc chuyển đổi sang ISO)
-    """
-    return date_str
-
-
-def batch_export_documents(
-    dossier_id: int,
-    document_ids: List[int] = None
+def batch_export_drafts(
+    draft_ids: List[int],
+    document_manager: DocumentManager = None
 ) -> List[Dict]:
     """
-    Xuất nhiều văn bản cùng lúc
+    Xuat nhieu ban nhap cung luc.
     
-    Args:
-        dossier_id: ID của hồ sơ
-        document_ids: Danh sách ID văn bản cần xuất (None = tất cả)
-        
     Returns:
-        List of results: [{'id': int, 'filename': str, 'status': str, 'error': str}]
+        List of results: [{'draft_id': int, 'filename': str, 'status': str, 'error': str, 'path': Path}]
     """
-    from db import get_document as _get_doc, get_dossier_documents
-    
+    dm = document_manager or get_document_manager()
     results = []
     
-    if document_ids:
-        docs = [_get_doc(doc_id) for doc_id in document_ids]
-    else:
-        docs = get_dossier_documents(dossier_id)
-    
-    for doc_info in docs:
-        if not doc_info:
-            continue
-            
+    for draft_id in draft_ids:
         result = {
-            'id': doc_info['id'],
+            'draft_id': draft_id,
             'filename': None,
             'status': 'SUCCESS',
-            'error': None
+            'error': None,
+            'path': None
         }
         
         try:
-            output_path = generate_word_document(
-                doc_info['id'],
-                dossier_id,
-                doc_info.get('doc_title')
-            )
+            output_path = export_draft(draft_id, document_manager=dm)
             result['filename'] = output_path.name
-            
-            # Update database status
-            from db import update_document_status
-            update_document_status(doc_info['id'], 'EXPORTED', str(output_path))
+            result['path'] = output_path
             
         except ExportError as e:
             result['status'] = 'ERROR'
@@ -278,3 +236,72 @@ def batch_export_documents(
         results.append(result)
     
     return results
+
+
+def get_export_history(draft_id: int, document_manager: DocumentManager = None) -> List[Dict]:
+    """Get export history for a draft."""
+    dm = document_manager or get_document_manager()
+    return [dict(e) for e in dm.get_export_history(draft_id)]
+
+
+# ==================== LEGACY COMPATIBILITY ====================
+
+def generate_word_document(
+    document_id: int,
+    dossier_id: int,
+    output_filename: str = None
+) -> Path:
+    """Legacy function - kept for backward compatibility."""
+    raise ExportError("Legacy export not supported in v4.0. Use export_draft() instead.")
+
+
+def build_context(field_values: Dict[str, Any], schema_json: str = None) -> Dict[str, Any]:
+    """Legacy function."""
+    return field_values
+
+
+def generate_default_filename(doc_info: Dict, dossier_id: int) -> str:
+    """Legacy function."""
+    today = datetime.now().strftime("%Y%m%d")
+    return f"legacy_{today}.docx"
+
+
+def validate_required_fields(template_schema: str, field_values: Dict) -> tuple[bool, List[str]]:
+    """Legacy function."""
+    return True, []
+
+
+def number_to_vi_text(number: Any) -> str:
+    """Legacy function."""
+    return str(number)
+
+
+def format_date_long(date_str: str) -> str:
+    """Legacy function."""
+    return date_str
+
+
+def format_date_short(date_str: str) -> str:
+    """Legacy function."""
+    return date_str
+
+
+def batch_export_documents(
+    dossier_id: int,
+    document_ids: List[int] = None
+) -> List[Dict]:
+    """Legacy function."""
+    return []
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) > 1:
+        draft_id = int(sys.argv[1])
+        try:
+            path = export_draft(draft_id)
+            print(f"Exported to: {path}")
+        except Exception as e:
+            print(f"Error: {e}")
+    else:
+        print("Usage: python export.py <draft_id>")

@@ -17,3 +17,6 @@ sqlite3  # Built into Python standard library
 # Compression/Backup
 zipfile  # Built into Python standard library
 shutil   # Built into Python standard library
+
+# Optional: DOC to DOCX conversion (requires LibreOffice installed separately)
+# libreoffice  # System package - not installable via pip
