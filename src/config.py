@@ -1,17 +1,14 @@
 # -*- coding: utf-8 -*-
-"""
-Cấu hình ứng dụng HTST
-"""
+"""Cấu hình ứng dụng HTST"""
 import os
 import sys
 from pathlib import Path
-import site
 
 # Xác định chế độ chạy (development vs frozen exe)
 if getattr(sys, 'frozen', False):
-    # Khi đóng gói bằng PyInstaller - lưu trữ ở AppData/Roaming
-    _app_data = Path(os.environ.get('APPDATA', Path.home() / 'AppData' / 'Roaming'))
-    APP_ROOT = _app_data / "HTST"
+    # Khi đóng gói bằng PyInstaller - dùng thư mục cùng cấp với EXE
+    # (PyInstaller sẽ tự động extract data vào thư mục này)
+    APP_ROOT = Path(sys.executable).parent
 else:
     # Khi chạy từ source code
     APP_ROOT = Path(__file__).parent.parent

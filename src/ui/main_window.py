@@ -16,9 +16,12 @@ from PySide6.QtCore import QUrl
 from config import CONFIG
 from ui.template_panel import TemplatePanel
 from ui.document_panel import DocumentPanel
+from ui.document_editor import DocumentEditor
 from ui.backup_panel import BackupPanel
 from ui.help_panel import HelpPanel
 from documents import get_document_manager
+from templates import get_template, get_template_fields, get_template_field_defaults
+from export import export_draft
 
 logger = logging.getLogger('htst.ui')
 
@@ -227,10 +230,17 @@ class MainWindow(QMainWindow):
             'create_doc': self._create_nav_button("Tạo văn bản", "✍️"),
             'drafts': self._create_nav_button("Bản nháp/Lịch sử", "📋"),
         }
+        # Editor button (hidden by default, shown when editing)
+        self.editor_nav_button = self._create_nav_button("Soạn thảo", "📝")
+        self.editor_nav_button.hide()
         
         for key, button in self.nav_buttons.items():
             button.clicked.connect(lambda checked=False, k=key: self._activate_panel(k))
             layout.addWidget(button)
+        
+        # Editor button (added to layout but hidden initially)
+        self.editor_nav_button.clicked.connect(lambda checked=False: self._activate_panel('editor'))
+        layout.addWidget(self.editor_nav_button)
         
         # Spacer
         layout.addSpacerItem(QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding))
@@ -317,6 +327,7 @@ class MainWindow(QMainWindow):
         self.overview_panel = OverviewPanel(self)
         self.template_panel = TemplatePanel(self)
         self.document_panel = DocumentPanel(self.document_manager, self)
+        self.editor_panel = None  # Created on demand
         self.backup_panel = BackupPanel(self)
         self.help_panel = HelpPanel()
         
@@ -331,20 +342,33 @@ class MainWindow(QMainWindow):
             'templates': self.template_panel,
             'create_doc': self.document_panel,
             'drafts': self.document_panel,  # Same panel for drafts
+            'editor': None,  # Will be set when editor is created
             'backup': self.backup_panel,
             'help': self.help_panel,
         }
         
         for panel in self.panels.values():
-            self.content_area.addWidget(panel)
+            if panel:
+                self.content_area.addWidget(panel)
     
     def _activate_panel(self, panel_key: str):
         """Activate a specific panel"""
         if panel_key in self.panels:
-            self.content_area.setCurrentWidget(self.panels[panel_key])
+            panel = self.panels[panel_key]
+            if panel:
+                self.content_area.setCurrentWidget(panel)
             # Check the corresponding nav button
             for key, button in self.nav_buttons.items():
                 button.setChecked(key == panel_key)
+            
+            # Handle editor nav button visibility
+            if panel_key == 'editor':
+                self.editor_nav_button.show()
+                self.editor_nav_button.setChecked(True)
+            else:
+                self.editor_nav_button.hide()
+                self.editor_nav_button.setChecked(False)
+            
             logger.info(f"Activated panel: {panel_key}")
             
             # Refresh overview when switching to it
@@ -378,21 +402,16 @@ class MainWindow(QMainWindow):
         self._activate_panel('templates')
     
     def open_document_editor(self, draft_id: int, template_id: int):
-        """Open document editor for a draft."""
-        # This will be implemented when we integrate document_editor.py
-        from ui.document_editor import DocumentEditor
-        from templates import get_template, get_template_fields, get_template_field_defaults
-        
+        """Open document editor for a draft as a panel."""
         template = get_template(template_id)
         if not template:
             QMessageBox.warning(self, "Lỗi", "Không tìm thấy mẫu")
             return
         
         fields = get_template_fields(template_id)
-        defaults = get_template_field_defaults(template_id)
         field_values = self.document_manager.get_draft_field_values(draft_id)
         
-        # Create editor
+        # Create editor panel
         editor = DocumentEditor(
             draft_id=draft_id,
             template_id=template_id,
@@ -403,20 +422,35 @@ class MainWindow(QMainWindow):
             export_func=lambda d_id: self._export_document(d_id)
         )
         
-        # Replace create_doc panel with editor (or open in dialog)
-        # For now, open as dialog
-        from PySide6.QtWidgets import QDialog
-        dialog = QDialog(self)
-        dialog.setWindowTitle(f"Soạn thảo: {template['name']}")
-        dialog.resize(1000, 700)
-        layout = QVBoxLayout(dialog)
-        layout.addWidget(editor)
-        dialog.exec()
+        # Connect editor signals
+        editor.draft_saved.connect(lambda: self.document_panel.refresh())
+        
+        # Add to stack if not already added
+        if self.panels['editor'] is None:
+            self.panels['editor'] = editor
+            self.content_area.addWidget(editor)
+        else:
+            # Replace existing editor widget
+            old_editor = self.panels['editor']
+            self.content_area.removeWidget(old_editor)
+            old_editor.deleteLater()
+            self.panels['editor'] = editor
+            self.content_area.addWidget(editor)
+        
+        # Show editor nav button and switch to editor panel
+        self.editor_nav_button.show()
+        self._activate_panel('editor')
     
     def _export_document(self, draft_id: int):
-        """Export document to Word."""
-        # This will be implemented with export.py
-        QMessageBox.information(self, "Xuất Word", f"Xuất bản nháp {draft_id} - Chức năng đang phát triển")
+        """Export document to Word using export.py"""
+        try:
+            output_path = export_draft(draft_id, document_manager=self.document_manager)
+            QMessageBox.information(self, "Thành công", f"Đã xuất văn bản:\n{output_path}")
+            # Refresh drafts panel to show updated status
+            self.document_panel.refresh()
+            self.overview_panel.refresh()
+        except Exception as e:
+            QMessageBox.critical(self, "Lỗi xuất Word", f"Không thể xuất văn bản: {e}")
     
     def _show_settings(self):
         """Show settings dialog - includes backup, about, etc."""

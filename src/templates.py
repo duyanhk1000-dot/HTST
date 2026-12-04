@@ -124,8 +124,8 @@ def _create_template_record(name: str, file_path: str, original_filename: str, f
         
         # Insert initial version record
         conn.execute(
-            """INSERT INTO template_versions (template_id, version, file_path, fields_schema, change_log, created_at)
-               VALUES (?, 1, ?, ?, 'Initial version', ?)""",
+            """INSERT INTO template_versions (template_id, version_number, file_path, field_schema, created_at)
+               VALUES (?, 1, ?, ?, ?)""",
             (template_id, file_path, fields_json, now)
         )
         
@@ -243,9 +243,9 @@ def create_template_version(template_id: int, new_file_path: str, change_log: st
         
         # Insert version record
         conn.execute(
-            """INSERT INTO template_versions (template_id, version, file_path, fields_schema, change_log, created_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (template_id, new_version, new_file_path, fields_json, change_log, now)
+            """INSERT INTO template_versions (template_id, version_number, file_path, field_schema, created_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (template_id, new_version, new_file_path, fields_json, now)
         )
         
         conn.commit()
@@ -259,7 +259,7 @@ def get_template_versions(template_id: int) -> List[Dict]:
     conn = get_db_connection()
     try:
         rows = conn.execute(
-            "SELECT * FROM template_versions WHERE template_id = ? ORDER BY version DESC",
+            "SELECT * FROM template_versions WHERE template_id = ? ORDER BY version_number DESC",
             (template_id,)
         ).fetchall()
         return [dict(r) for r in rows]
