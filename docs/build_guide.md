@@ -1,33 +1,41 @@
-The issue "lỗi không thể nạp mẫu mới" (cannot load new template) occurs when running the EXE from a directory other than where the `data` folder is located.
+# HTST - Hướng dẫn Build & Vận hành EXE
 
-**Root Cause:** The EXE uses relative paths to find the `data/database.sqlite` and `data/templates/` folder. PyInstaller embeds the `data` directory, but the app must run from the correct location.
+## Yêu cầu
+- Python 3.10+ (chỉ để build, người dùng cuối KHÔNG cần cài Python)
+- Gói: `pyside6 docxtpl python-docx pyinstaller`
+  ```powershell
+  pip install -U pyside6 docxtpl python-docx pyinstaller
+  ```
 
-**Solution 1 - Run from correct folder (recommended):**
+## Build EXE
+```powershell
+cd <thư_mục_dự_án>
+pyinstaller --clean --noconfirm HTST.spec
 ```
-cd C:\Users\Duyk2\Desktop\Ho_tro_soan_thao\dist
-.\HTST.exe
+- EXE tạo tại: `dist\HTST.exe` (one-file, ~51 MB, không cần console).
+- **Không đóng gói dữ liệu user vào EXE** (`datas=[]` trong `HTST.spec`).
+
+## Đường dẫn database (HOTFIX v4.0)
+| Chế độ | DB_PATH |
+|---|---|
+| Chạy source (python) | `<thư_mục_dự_án>/data/database.sqlite` |
+| Chạy EXE | `<thư_mục_chứa_EXE>/data/database.sqlite` |
+
+- EXE hoạt động **từ bất kỳ thư mục nào**: `data/` được tự tạo cạnh EXE.
+- Migration v4 chạy tự động khi khởi động (`db.init_database()`):
+  - Tạo bảng còn thiếu, bổ sung cột thiếu (idempotent - chạy lại không ảnh hưởng).
+  - Ghi nhận phiên bản vào bảng `schema_migrations`.
+  - Tự backup database cũ vào `data/backups/` trước khi đổi schema (không ghi đè backup cũ).
+- Dữ liệu mẫu/đơn/bản nháp lưu ở `data/templates/`, `data/outputs/` - sao chép cả thư mục này khi backup.
+
+## Kiểm tra nhanh (không cần UI)
+```powershell
+.\HTST.exe --selftest
 ```
+Tự động: init DB → tạo mẫu 3 biến → upload → tạo draft → export → khởi động lại kiểm tra.
+Exit code 0 = PASS.
 
-**Solution 2 - Always run EXE from dist folder:**
-Create a shortcut that ensures the working directory is the dist folder, or copy the entire `Ho_tro_soan_thao\dist\` folder to another location and run from there.
-
-**Solution 3 - Future fix:** Update `src/main.py` to use `sys._MEIPASS` for PyInstaller bundles:
-```python
-import sys
-import os
-
-if getattr(sys, 'frozen', False):
-    # Running in PyInstaller bundle
-    base_dir = os.path.dirname(sys.executable)
-else:
-    # Running normally
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-
-data_path = os.path.join(base_dir, 'data')
-```
-
-**Current status:** ✅ EXE works when run from `C:\Users\Duyk2\Desktop\Ho_tro_soan_thao\dist\`
-- Lists existing templates: `Mau Thong bao`, `Mau test nuc`
-- All core features work: upload, configure fields, create draft, export
-
-**Note:** The EXE is a standalone application - no Python installation needed. Just ensure you're in the `dist` folder when launching, or copy the entire `dist\` folder to your target location.
+## Đóng gói cho người dùng cuối
+Copy 1 file `HTST.exe` ra bất kỳ máy nào (Windows, không cần Python).
+- Lần chạy đầu: app tự tạo `data/` và database cạnh EXE.
+- Muốn giữ dữ liệu: sao lưu thư mục `data/` nằm cạnh EXE.
