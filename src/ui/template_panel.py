@@ -18,7 +18,7 @@ from PySide6.QtGui import QIcon
 from templates import (
     upload_template, get_all_templates, get_template,
     get_template_fields, get_template_field_defaults,
-    update_template_field_config, delete_template,
+    delete_template,
     create_template_version, get_template_versions,
     TEMPLATES_DIR
 )
