@@ -4,12 +4,14 @@ Database layer cho HTST
 """
 import sqlite3
 import json
+import os
+import shutil
 import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 
-from config import DB_PATH, DATA_DIR, TEMPLATES_DIR
+from config import DB_PATH, DATA_DIR, BACKUPS_DIR, TEMPLATES_DIR
 
 logger = logging.getLogger('htst.db')
 
@@ -28,17 +30,205 @@ def get_connection() -> sqlite3.Connection:
 
 
 def init_database():
-    """Initialize database schema"""
+    """Initialize database: base schema + v4 migration, idempotent.
+
+    Quy trình:
+    1. Tạo DATA_DIR nếu chưa có.
+    2. Backup database hiện có (nếu có) trước khi migrate.
+    3. Chạy schema nền (CREATE IF NOT EXISTS - idempotent).
+    4. Chạy migration v4 (idempotent, ghi nhận phiên bản đã chạy).
+    5. Kiểm tra các bảng/cột bắt buộc.
+    Không bao giờ xóa database cũ; rollback nếu migration thất bại.
+    """
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
+
+    had_existing_db = DB_PATH.exists()
     conn = get_connection()
     try:
+        # Schema nền (idempotent)
         conn.executescript(SCHEMA_SQL)
         conn.commit()
-        logger.info("Database initialized successfully")
+
+        # Backup trước khi migrate DB cũ
+        if had_existing_db:
+            _backup_database()
+
+        # Migration v4 (idempotent)
+        _migrate_v4(conn)
+
+        # Kiểm tra kết quả
+        _verify_database(conn)
+
+        conn.commit()
+        logger.info(f"Database ready: {DB_PATH}")
     except Exception as e:
         conn.rollback()
+        logger.error(f"Database initialization failed: {e}")
         raise DatabaseError(f"Failed to initialize database: {e}")
     finally:
         conn.close()
+
+
+def _backup_database():
+    """Backup database sang BACKUPS_DIR, không ghi đè backup cũ."""
+    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+    backup_path = BACKUPS_DIR / f"database_backup_{ts}.sqlite"
+    i = 1
+    while backup_path.exists():
+        backup_path = BACKUPS_DIR / f"database_backup_{ts}_{i}.sqlite"
+        i += 1
+    # Sao chép an toàn qua backup API của SQLite
+    src = sqlite3.connect(str(DB_PATH))
+    dst = sqlite3.connect(str(backup_path))
+    with dst:
+        src.backup(dst)
+    dst.close()
+    src.close()
+    logger.info(f"Database backed up to {backup_path}")
+
+
+# ==================== MIGRATION v4 (idempotent) ====================
+
+V4_TABLES_SQL = """
+CREATE TABLE IF NOT EXISTS template_fields (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_id INTEGER NOT NULL,
+    label TEXT NOT NULL,
+    internal_key TEXT NOT NULL,
+    field_type TEXT DEFAULT 'text',
+    required INTEGER DEFAULT 0,
+    visible INTEGER DEFAULT 1,
+    sort_order INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE CASCADE,
+    UNIQUE(template_id, internal_key)
+);
+
+CREATE TABLE IF NOT EXISTS template_field_defaults (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_id INTEGER NOT NULL,
+    field_id INTEGER NOT NULL,
+    source_value TEXT DEFAULT '',
+    output_text TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE CASCADE,
+    FOREIGN KEY (field_id) REFERENCES template_fields(id) ON DELETE CASCADE,
+    UNIQUE(template_id, field_id)
+);
+
+CREATE TABLE IF NOT EXISTS document_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    status TEXT DEFAULT 'draft',
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS draft_field_values (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL,
+    field_id INTEGER NOT NULL,
+    source_value TEXT DEFAULT '',
+    output_text TEXT DEFAULT '',
+    output_is_customized INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (draft_id) REFERENCES document_drafts(id) ON DELETE CASCADE,
+    FOREIGN KEY (field_id) REFERENCES template_fields(id) ON DELETE CASCADE,
+    UNIQUE(draft_id, field_id)
+);
+
+CREATE TABLE IF NOT EXISTS export_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL,
+    template_id INTEGER NOT NULL,
+    output_path TEXT NOT NULL,
+    exported_at TEXT DEFAULT (datetime('now')),
+    FOREIGN KEY (draft_id) REFERENCES document_drafts(id) ON DELETE CASCADE,
+    FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_template_fields_template ON template_fields(template_id);
+CREATE INDEX IF NOT EXISTS idx_template_field_defaults_template ON template_field_defaults(template_id);
+CREATE INDEX IF NOT EXISTS idx_document_drafts_template ON document_drafts(template_id);
+CREATE INDEX IF NOT EXISTS idx_draft_field_values_draft ON draft_field_values(draft_id);
+CREATE INDEX IF NOT EXISTS idx_export_history_draft ON export_history(draft_id);
+"""
+
+# Các cột cần bổ sung vào bảng nền (chỉ chạy nếu thiếu)
+V4_COLUMN_PATCHES = [
+    ("templates", "version", "INTEGER DEFAULT 1"),
+    ("templates", "fields_schema", "TEXT"),
+    ("templates", "original_filename", "TEXT"),
+    ("template_versions", "change_log", "TEXT DEFAULT ''"),
+]
+
+REQUIRED_TABLES = [
+    "templates", "template_versions", "template_fields", "template_field_defaults",
+    "document_drafts", "draft_field_values", "export_history",
+    "dossiers", "workflows", "catalog_types",
+]
+
+REQUIRED_COLUMNS = {
+    "templates": ["id", "name", "file_path", "version", "fields_schema", "original_filename"],
+    "template_versions": ["id", "template_id", "version_number", "file_path", "field_schema", "change_log"],
+    "template_fields": ["id", "template_id", "label", "internal_key", "field_type", "required", "visible", "sort_order"],
+    "template_field_defaults": ["id", "template_id", "field_id", "source_value", "output_text"],
+    "document_drafts": ["id", "template_id", "name", "status"],
+    "draft_field_values": ["id", "draft_id", "field_id", "source_value", "output_text"],
+    "export_history": ["id", "draft_id", "template_id", "output_path"],
+}
+
+
+def _table_columns(conn, table: str) -> List[str]:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return [r[1] for r in rows]
+
+
+def _table_exists(conn, table: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+    return row is not None
+
+
+def _migrate_v4(conn):
+    """Migration v4: tạo bảng mới + bổ sung cột thiếu + ghi nhận phiên bản."""
+    conn.executescript(V4_TABLES_SQL)
+
+    for table, column, col_type in V4_COLUMN_PATCHES:
+        if _table_exists(conn, table) and column not in _table_columns(conn, table):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_type}")
+            logger.info(f"Migration v4: added column {table}.{column}")
+
+    # Ghi nhận phiên bản migration đã chạy
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version TEXT PRIMARY KEY,
+            executed_at TEXT NOT NULL
+        )
+    """)
+    conn.execute(
+        "INSERT OR IGNORE INTO schema_migrations (version, executed_at) VALUES (?, ?)",
+        ("v4.0", datetime.now().isoformat())
+    )
+
+
+def _verify_database(conn):
+    """Kiểm tra các bảng và cột bắt buộc; ném DatabaseError nếu thiếu."""
+    for table in REQUIRED_TABLES:
+        if not _table_exists(conn, table):
+            raise DatabaseError(f"Thiếu bảng bắt buộc: {table}")
+
+    for table, cols in REQUIRED_COLUMNS.items():
+        existing = _table_columns(conn, table)
+        missing = [c for c in cols if c not in existing]
+        if missing:
+            raise DatabaseError(f"Bảng {table} thiếu cột: {missing}")
 
 
 SCHEMA_SQL = """
@@ -86,7 +276,10 @@ CREATE TABLE IF NOT EXISTS templates (
     file_path TEXT NOT NULL,
     is_active INTEGER DEFAULT 1,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    version INTEGER DEFAULT 1,
+    fields_schema TEXT,
+    original_filename TEXT
 );
 
 -- Bảng phiên bản template
@@ -97,6 +290,7 @@ CREATE TABLE IF NOT EXISTS template_versions (
     file_path TEXT NOT NULL,
     field_schema TEXT,
     created_at TEXT NOT NULL,
+    change_log TEXT DEFAULT '',
     FOREIGN KEY (template_id) REFERENCES templates(id) ON DELETE CASCADE
 );
 
@@ -171,13 +365,25 @@ CREATE TABLE IF NOT EXISTS catalog_entries (
     FOREIGN KEY (type_id) REFERENCES catalog_types(id) ON DELETE CASCADE
 );
 
--- Seed default workflows
-INSERT OR IGNORE INTO workflows (name, description, is_default, created_at, updated_at)
-VALUES 
-('Quy trình mua sắm', 'Tờ trình → Quyết định → Hợp đồng → Biên bản', 1, datetime('now'), datetime('now')),
-('Quy trình nhập kho', 'Biên bản bàn giao → Báo cáo kiểm tra → Phiếu nhập kho', 0, datetime('now'), datetime('now')),
-('Quy trình thanh lý', 'Tờ trình → Quyết định → Biên bản thanh lý', 0, datetime('now'), datetime('now'));
+
+
+-- Seed default workflows (idempotent: chỉ chèn khi chưa tồn tại theo tên)
+INSERT INTO workflows (name, description, is_default, created_at, updated_at)
+SELECT 'Quy trình mua sắm', 'Tờ trình → Quyết định → Hợp đồng → Biên bản', 1, datetime('now'), datetime('now')
+WHERE NOT EXISTS (SELECT 1 FROM workflows WHERE name = 'Quy trình mua sắm');
+
+INSERT INTO workflows (name, description, is_default, created_at, updated_at)
+SELECT 'Quy trình nhập kho', 'Biên bản bàn giao → Báo cáo kiểm tra → Phiếu nhập kho', 0, datetime('now'), datetime('now')
+WHERE NOT EXISTS (SELECT 1 FROM workflows WHERE name = 'Quy trình nhập kho');
+
+INSERT INTO workflows (name, description, is_default, created_at, updated_at)
+SELECT 'Quy trình thanh lý', 'Tờ trình → Quyết định → Biên bản thanh lý', 0, datetime('now'), datetime('now')
+WHERE NOT EXISTS (SELECT 1 FROM workflows WHERE name = 'Quy trình thanh lý');
 """
+
+
+# Gộp các bảng v4.0 vào schema nền (định nghĩa ở trên, chạy trước SCHEMA_SQL)
+SCHEMA_SQL += "\n" + V4_TABLES_SQL + "\n"
 
 
 # ==================== DOSSIER OPERATIONS ====================

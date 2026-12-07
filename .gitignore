@@ -37,3 +37,5 @@ Thumbs.db
 *.zip
 HTST_v3.1.zip
 .pytest_cache/
+# Nhưng build config cần share
+!HTST.spec

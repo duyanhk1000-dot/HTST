@@ -15,12 +15,9 @@ import sqlite3
 from field_parser import FieldParser, parse_template_fields
 from word_converter import convert_doc_to_docx
 
+from config import DB_PATH, TEMPLATES_DIR
+
 logger = logging.getLogger('htst.templates')
-
-TEMPLATES_DIR = Path(__file__).parent.parent / "data" / "templates"
-TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
-
-DB_PATH = Path(__file__).parent.parent / "data" / "database.sqlite"
 
 
 class TemplateError(Exception):
@@ -29,7 +26,8 @@ class TemplateError(Exception):
 
 
 def get_db_connection():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(str(DB_PATH))
+    conn.execute("PRAGMA foreign_keys = ON")
     conn.row_factory = sqlite3.Row
     return conn
 

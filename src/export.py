@@ -6,6 +6,7 @@ SRS v4.0: Use Output Text for rendering, preserve formatting, log export_history
 import logging
 import json
 import shutil
+from dataclasses import asdict
 from pathlib import Path
 from datetime import datetime
 from typing import Dict, Any, List, Optional
@@ -241,7 +242,7 @@ def batch_export_drafts(
 def get_export_history(draft_id: int, document_manager: DocumentManager = None) -> List[Dict]:
     """Get export history for a draft."""
     dm = document_manager or get_document_manager()
-    return [dict(e) for e in dm.get_export_history(draft_id)]
+    return [asdict(e) for e in dm.get_export_history(draft_id)]
 
 
 # ==================== LEGACY COMPATIBILITY ====================

@@ -343,8 +343,8 @@ class DocumentManager:
 
 def get_document_manager() -> DocumentManager:
     """Get DocumentManager instance with default database path."""
-    db_path = Path(__file__).parent.parent / "data" / "database.sqlite"
-    return DocumentManager(str(db_path))
+    from config import DB_PATH
+    return DocumentManager(str(DB_PATH))
 
 
 if __name__ == "__main__":
