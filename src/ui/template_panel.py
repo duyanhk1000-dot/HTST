@@ -232,15 +232,13 @@ class TemplatePanel(QWidget):
             template_id, template['name'], fields, defaults, self
         )
         
+        # Note: the dialog persists the config to the DB on accept (and via its
+        # own 'Lưu' button). show_dialog() returns the persisted list, so we only
+        # refresh the UI here - no second write to the database.
         if configs:
-            try:
-                update_template_field_config(template_id, configs)
-                QMessageBox.information(self, "Thành công", "Đã cập nhật cấu hình trường")
-                self.load_data()
-                self.template_saved.emit(template_id)
-            except Exception as e:
-                logger.error(f"Error saving config: {e}")
-                QMessageBox.critical(self, "Lỗi", f"Không thể lưu cấu hình: {e}")
+            self.load_data()
+            self.template_saved.emit(template_id)
+            self.parent_window.update_status("Đã cập nhật cấu hình trường")
     
     def _on_versions(self, row: int):
         """Show template versions dialog"""

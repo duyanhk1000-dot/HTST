@@ -28,6 +28,8 @@ class TemplateConfigDialog(QDialog):
         self.template_name = template_name
         self.fields = fields  # From template_fields table
         self.defaults = {d['field_id']: d for d in defaults}  # From template_field_defaults
+        self._configs: List[Dict] = []  # Collected configs (read by caller after exec())
+        self._last_error: Optional[str] = None
         
         self.setWindowTitle(f"Cau hinh mau: {template_name}")
         self.setModal(True)
@@ -83,6 +85,17 @@ class TemplateConfigDialog(QDialog):
         btn_layout.addWidget(self.btn_reset)
         
         btn_layout.addStretch()
+        
+        # Dedicated Save button (explicit, prominent, green) that persists the
+        # Source Value / Output Text / config edits to the database immediately.
+        self.btn_save = QPushButton("💾 Lưu cấu hình")
+        self.btn_save.setStyleSheet(
+            "QPushButton { background-color: #10b981; color: white; font-weight: bold; "
+            "padding: 8px 16px; border-radius: 4px; } "
+            "QPushButton:hover { background-color: #059669; }"
+        )
+        self.btn_save.clicked.connect(self._save_and_stay)
+        btn_layout.addWidget(self.btn_save)
         
         self.button_box = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -186,30 +199,60 @@ class TemplateConfigDialog(QDialog):
                 'sort_order': sort_spin.value() if sort_spin else row,
             }
             
-            if source_value:
-                config['source_value'] = source_value
-            if output_text:
-                config['output_text'] = output_text
+            # Always persist both values (even empty) so that clearing a cell
+            # (e.g. via "Khoi phuc mac dinh") actually resets the stored default.
+            config['source_value'] = source_value
+            config['output_text'] = output_text
             
             configs.append(config)
         
         return configs
     
     def _on_accept(self):
+        # Persist the edits to the database, then close.
         configs = self._collect_configs()
-        self.config_saved.emit(configs)
+        self._configs = configs
+        self._persist_configs(configs)
+        if self._last_error is not None:
+            # On save failure, keep the dialog open so the user can fix/retry.
+            QMessageBox.critical(self, "Lỗi lưu", self._last_error)
+            return
         self.accept()
+    
+    def _save_and_stay(self):
+        """Explicit 'Lưu' button: persist edits and stay open for continued editing."""
+        configs = self._collect_configs()
+        self._configs = configs
+        self._persist_configs(configs)
+        if self._last_error is not None:
+            QMessageBox.critical(self, "Lỗi lưu", self._last_error)
+            return
+        QMessageBox.information(self, "Thành công", "Đã lưu cấu hình trường vào database.")
+    
+    def _persist_configs(self, configs: List[Dict]):
+        """Write configs to the database. Sets self._last_error on failure."""
+        self._last_error = None
+        if not configs:
+            return
+        try:
+            from templates import update_template_field_config
+            update_template_field_config(self.template_id, configs)
+        except Exception as e:
+            import logging
+            logging.getLogger('htst.ui.template').error(f"Error saving config: {e}")
+            self._last_error = str(e)
     
     @staticmethod
     def show_dialog(template_id: int, template_name: str, fields: List[Dict], 
                     defaults: List[Dict], parent=None) -> Optional[List[Dict]]:
-        """Static method to show dialog and return configs if accepted."""
+        """Static method to show dialog and return the persisted configs if accepted.
+
+        Persistence now happens inside _on_accept() (before exec() returns), so the
+        caller simply reads dialog._configs - no signal timing race.
+        """
         dialog = TemplateConfigDialog(template_id, template_name, fields, defaults, parent)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            # Get configs from signal
-            configs = []
-            dialog.config_saved.connect(lambda c: configs.extend(c))
-            return configs
+            return dialog._configs
         return None
 
 
