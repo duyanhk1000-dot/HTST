@@ -4,6 +4,7 @@ Dialog nhập giá trị trường với hỗ trợ định dạng văn bản.
 Sử dụng khi tạo văn bản mới từ mẫu.
 """
 import json
+from typing import List, Dict
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, 
     QComboBox, QPushButton, QGroupBox, QFormLayout, QSpinBox,
@@ -12,6 +13,64 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from db import get_templates
+
+
+def _parse_schema_fields(schema_json: str) -> List[Dict]:
+    """Parse field schema, supporting both v3 ({'fields': [{key,...}]}) and
+    v4 (plain list of {internal_key, label='{{key}}', field_type, required}) shapes.
+    Returns a normalized list of {key, label, type, required, default_value}.
+    """
+    if not schema_json:
+        return []
+    try:
+        schema = json.loads(schema_json)
+    except Exception:
+        return []
+
+    if isinstance(schema, dict):
+        raw = schema.get('fields', [])
+    elif isinstance(schema, list):
+        raw = schema
+    else:
+        return []
+
+    normalized = []
+    for f in raw:
+        if not isinstance(f, dict):
+            continue
+        key = f.get('key') or f.get('internal_key') or ''
+        if not key:
+            continue
+        label = f.get('label') or key
+        if isinstance(label, str) and label.startswith('{{') and label.endswith('}}'):
+            label = label[2:-2].strip() or key
+        normalized.append({
+            'key': key,
+            'label': label,
+            'type': (f.get('type') or f.get('field_type') or 'text').upper(),
+            'required': bool(f.get('required', 0)),
+            'default_value': f.get('default_value') or f.get('source_value') or '',
+        })
+    return normalized
+
+
+def _load_saved_defaults(template: Dict) -> Dict[str, str]:
+    """v4: read template_field_defaults (Output Text ưu tiên, fallback Source Value)."""
+    try:
+        from templates import get_template_fields, get_template_field_defaults
+        tid = template.get('id')
+        if not tid:
+            return {}
+        defaults = {d['field_id']: d for d in get_template_field_defaults(tid)}
+        out = {}
+        for f in get_template_fields(tid):
+            d = defaults.get(f['id'], {})
+            val = (d.get('output_text') or d.get('source_value') or '').strip()
+            if val:
+                out[f['internal_key']] = val
+        return out
+    except Exception:
+        return {}
 
 
 class FieldValueDialog(QDialog):
@@ -23,6 +82,8 @@ class FieldValueDialog(QDialog):
         self.existing_fields = existing_fields or {}
         self.field_widgets = {}  # key -> widget dict
         self.selected_template_info = None
+        self._normalized_fields: List[Dict] = []  # cached parsed schema
+        self._saved_defaults: Dict[str, str] = {}  # internal_key -> saved default value
         
         self.setWindowTitle("Nhập giá trị - Tạo văn bản mới")
         self.setMinimumWidth(600)
@@ -140,38 +201,27 @@ class FieldValueDialog(QDialog):
         
         self.selected_template_info = template
         self.setWindowTitle(f"Nhập giá trị - {template['name']}")
-        
-        # Parse schema
-        schema_json = template.get('field_schema', '')
-        if not schema_json:
+
+        # Parse schema (v3 dict {'fields': [...]} or v4 list of template_fields rows)
+        self._normalized_fields = _parse_schema_fields(template.get('field_schema', ''))
+        # v4: prefill from saved template_field_defaults (Output Text/Source Value)
+        self._saved_defaults = _load_saved_defaults(template)
+
+        if not self._normalized_fields:
             no_fields = QLabel("⚠️ Mẫu này chưa có trường nào được định nghĩa.")
             no_fields.setStyleSheet("color: #dc2626; padding: 10px;")
             self.fields_layout.addWidget(no_fields)
             return
-        
-        try:
-            schema = json.loads(schema_json)
-            fields = schema.get('fields', [])
-        except:
-            no_fields = QLabel("⚠️ Không thể đọc schema của mẫu.")
-            no_fields.setStyleSheet("color: #dc2626; padding: 10px;")
-            self.fields_layout.addWidget(no_fields)
-            return
-        
-        if not fields:
-            no_fields = QLabel("⚠️ Không tìm thấy biến nào trong mẫu này.")
-            no_fields.setStyleSheet("color: #dc2626; padding: 10px;")
-            self.fields_layout.addWidget(no_fields)
-        else:
-            for field in fields:
-                key = field['key']
-                label = field.get('label', key)
-                required = field.get('required', False)
-                
-                row_widget = self._create_field_row(key, label, required)
-                self.fields_layout.addWidget(row_widget)
-            
-            self.fields_layout.addStretch()
+
+        for field in self._normalized_fields:
+            key = field['key']
+            label = field.get('label', key)
+            required = field.get('required', False)
+
+            row_widget = self._create_field_row(key, label, required)
+            self.fields_layout.addWidget(row_widget)
+
+        self.fields_layout.addStretch()
     
     def _create_field_row(self, key: str, label: str, required: bool) -> QWidget:
         """Tạo widget cho 1 trường với định dạng."""
@@ -191,10 +241,22 @@ class FieldValueDialog(QDialog):
         input_edit.setPlaceholderText(f"Nhập {label}...")
         input_edit.setMinimumWidth(180)
         
-        # Load existing value if any
+        # Load existing value if any; otherwise prefill from saved defaults
+        # (template_field_defaults / schema default_value) so required fields
+        # are not blank and the user is not forced into a re-entry loop.
         existing = self.existing_fields.get(key, {})
         if existing:
             input_edit.setText(existing.get('value', ''))
+        else:
+            prefill = self._saved_defaults.get(key) or ''
+            if not prefill:
+                row_default = None
+                for f in self._normalized_fields:
+                    if f['key'] == key:
+                        row_default = f.get('default_value') or ''
+                        break
+                prefill = row_default
+            input_edit.setText(prefill)
         
         row_layout.addWidget(input_edit)
         
@@ -292,18 +354,12 @@ class FieldValueDialog(QDialog):
         return result
     
     def _get_current_fields(self):
-        """Lấy danh sách trường từ template hiện tại."""
+        """Lấy danh sách trường từ template hiện tại (shape chuẩn hóa v3/v4)."""
         if not self.selected_template_info:
             return []
-        
-        schema_json = self.selected_template_info.get('field_schema', '')
-        if not schema_json:
-            return []
-        try:
-            schema = json.loads(schema_json)
-            return schema.get('fields', [])
-        except:
-            return []
+        if self._normalized_fields:
+            return self._normalized_fields
+        return _parse_schema_fields(self.selected_template_info.get('field_schema', ''))
     
     def validate(self) -> tuple:
         """Kiểm tra tính hợp lệ, trả về (ok: bool, error_msg: str)."""
