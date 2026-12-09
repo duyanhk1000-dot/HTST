@@ -1,7 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-Export module v4.0 - Generate Word documents from drafts
+Export module v4.1 - Generate Word documents from drafts
 SRS v4.0: Use Output Text for rendering, preserve formatting, log export_history
+
+v4.1: bo docxtpl/Jinja2. Thay the {{...}} bang docx_engine (giong co che macro VBA):
+  - ten the tu do ({{diachi-khonhap}}, {{Ten don vi}}, co dau...) khong con gay loi;
+  - phu than bai, bang long nhau, textbox, header, footer, footnote, endnote;
+  - the chua co gia tri duoc giu nguyen trong van ban va ghi canh bao;
+  - khong bao gio ghi de len file mau.
 """
 import logging
 import json
@@ -11,9 +17,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 
-from docx import Document as DocxDocument
-from docxtpl import DocxTemplate
-
+from docx_engine import make_resolver, replace_tags
 from templates import get_template, get_template_fields
 from documents import get_document_manager, DocumentManager
 from config import OUTPUTS_DIR
@@ -37,7 +41,7 @@ def export_draft(
     
     SRS v4.0: 
     - Uses Output Text (ưu tiên) thay vì Source Value
-    - Preserves formatting (docxtpl)
+    - Preserves formatting (docx_engine)
     - Logs to export_history
     
     Args:
@@ -74,18 +78,18 @@ def export_draft(
     # Build context with Output Text
     context = build_context_from_draft(field_values)
     
-    # Generate output filename
+    # Generate output filename ({{TenFile}} neu co, nguoc lai theo mau + ban nhap)
     if not output_filename:
-        output_filename = generate_draft_filename(draft, template)
+        output_filename = generate_draft_filename(draft, template, context)
     
-    output_path = OUTPUTS_DIR / output_filename
     OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    output_path = _unique_path(OUTPUTS_DIR / output_filename)
     
     try:
-        # Render template with docxtpl (preserves formatting)
-        tpl = DocxTemplate(str(template_path))
-        tpl.render(context)
-        tpl.save(str(output_path))
+        # Thay the the bang docx_engine (giu dinh dang, khong sua file mau)
+        report = replace_tags(str(template_path), str(output_path), make_resolver(context))
+        if report['missing']:
+            logger.warning(f"Draft {draft_id}: the chua co gia tri, giu nguyen: {report['missing']}")
         
         logger.info(f"Exported draft {draft_id} to: {output_path}")
         
@@ -112,7 +116,7 @@ def build_context_from_draft(field_values: List[Dict]) -> Dict[str, Any]:
         field_values: List of dicts from draft_field_values with field metadata
         
     Returns:
-        Context dictionary cho docxtpl
+        Context dictionary {internal_key: value}
     """
     context = {}
     
@@ -134,24 +138,40 @@ def build_context_from_draft(field_values: List[Dict]) -> Dict[str, Any]:
             value = source_value
         
         context[internal_key] = value
-        
-        # Also add with label (without {{ }}) for convenience
-        label = fv.get('label', '')
-        if label:
-            clean_label = label.replace('{{', '').replace('}}', '').strip()
-            if clean_label != internal_key:
-                context[clean_label] = value
     
     return context
 
 
-def generate_draft_filename(draft: Any, template: Dict) -> str:
+def _unique_path(path: Path) -> Path:
+    """Neu file da ton tai (hoac dang mo trong Word) thi them hau to _01, _02..."""
+    if not path.exists():
+        return path
+    n = 1
+    while True:
+        cand = path.with_name(f"{path.stem}_{n:02d}{path.suffix}")
+        if not cand.exists():
+            return cand
+        n += 1
+
+
+def _clean_filename(name: str, max_len: int = 50) -> str:
+    bad = '\\/:*?"<>|'
+    name = ''.join(c for c in name if c not in bad and ord(c) >= 32).strip()
+    return name.rstrip('. ')[:max_len].strip()
+
+
+def generate_draft_filename(draft: Any, template: Dict, context: Dict[str, Any] = None) -> str:
     """
     Tao ten file mac dinh cho draft export.
     
-    Format: {template_name}_{draft_name}_{date}.docx
+    Neu mau co the {{TenFile}} va co gia tri -> {TenFile}_{timestamp}.docx
+    Nguoc lai: {template_name}_{draft_name}_{date}.docx
     """
     today = datetime.now().strftime("%Y%m%d")
+    
+    custom = _clean_filename(str((context or {}).get('tenfile', '') or ''))
+    if custom:
+        return f"{custom}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.docx"
     
     # Sanitize template name
     safe_template = ''.join(c if c.isalnum() or c in '-_ ' else '' for c in template['name'])

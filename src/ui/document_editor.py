@@ -7,12 +7,80 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
     QPushButton, QLabel, QHeaderView, QAbstractItemView, QLineEdit,
     QMessageBox, QSplitter, QTextEdit, QComboBox, QCheckBox, QSpinBox,
-    QScrollArea, QFrame, QSizePolicy
+    QScrollArea, QFrame, QSizePolicy, QPlainTextEdit
 )
 from PySide6.QtCore import Qt, Signal, QTimer, QObject
 from PySide6.QtGui import QFont, QColor
 from typing import List, Dict, Optional, Callable
 import json
+import logging
+
+from docx_engine import split_tag
+import field_links
+
+logger = logging.getLogger('htst.document_editor')
+
+
+# ---------------------------------------------------------------------------
+# Cac o nhap co chung giao dien: text() / setText() / setPlaceholderText()
+# va tin hieu edited(str) -> FieldRowWidget dung chung cho moi loai o.
+# ---------------------------------------------------------------------------
+class _LineEdit(QLineEdit):
+    edited = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.textChanged.connect(self.edited)
+
+
+class _MultiEdit(QPlainTextEdit):
+    """O nhieu dong cho the {{ten|ml}}."""
+    edited = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setTabChangesFocus(True)
+        self.setFixedHeight(72)
+        self.textChanged.connect(lambda: self.edited.emit(self.toPlainText()))
+
+    def text(self) -> str:
+        return self.toPlainText()
+
+    def setText(self, value: str):
+        self.setPlainText(value)
+
+
+class _ComboEdit(QComboBox):
+    """O chon co the go tay, danh sach lay tu danh muc ({{ten|ds:loai}})."""
+    edited = Signal(str)
+
+    def __init__(self, items: List[str], parent=None):
+        super().__init__(parent)
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.addItems(items)
+        self.setCurrentIndex(-1)
+        self.editTextChanged.connect(self.edited)
+
+    def text(self) -> str:
+        return self.currentText()
+
+    def setText(self, value: str):
+        self.setEditText(value)
+
+    def setPlaceholderText(self, value: str):
+        if self.lineEdit() is not None:
+            self.lineEdit().setPlaceholderText(value)
+
+
+def _display_name(field: Dict) -> str:
+    """'{{khonhap|ds:kho}}' -> 'khonhap' (khong hien dau {{ }} va tuy chon)."""
+    label = field.get('label') or ''
+    if label.startswith('{{'):
+        name, _ = split_tag(label)
+        if name:
+            return name
+    return field.get('internal_key', label)
 
 
 class FieldRowWidget(QWidget):
@@ -20,9 +88,10 @@ class FieldRowWidget(QWidget):
     
     value_changed = Signal(int, str, str, bool)  # field_id, source, output, output_customized
     
-    def __init__(self, field: Dict, parent=None):
+    def __init__(self, field: Dict, parent=None, items: Optional[List[str]] = None):
         super().__init__(parent)
         self.field = field
+        self._items = items  # != None -> o chon tu danh muc
         self.field_id = field['id']
         self._output_customized = False
         self._setup_ui()
@@ -33,7 +102,7 @@ class FieldRowWidget(QWidget):
         layout.setSpacing(8)
         
         # Label column
-        label = QLabel(self.field['label'])
+        label = QLabel(_display_name(self.field))
         label.setMinimumWidth(180)
         label.setMaximumWidth(220)
         label.setWordWrap(True)
@@ -42,17 +111,23 @@ class FieldRowWidget(QWidget):
         layout.addWidget(label)
         
         # Source Value
-        self.source_edit = QLineEdit()
+        multiline = self.field.get('field_type') == 'multiline'
+        if self._items is not None:
+            self.source_edit = _ComboEdit(self._items)
+        elif multiline:
+            self.source_edit = _MultiEdit()
+        else:
+            self.source_edit = _LineEdit()
         self.source_edit.setPlaceholderText("Source Value")
         self.source_edit.setToolTip("Giá trị gốc")
-        self.source_edit.textChanged.connect(self._on_source_changed)
+        self.source_edit.edited.connect(self._on_source_changed)
         layout.addWidget(self.source_edit, 1)
         
         # Output Text
-        self.output_edit = QLineEdit()
+        self.output_edit = _MultiEdit() if multiline else _LineEdit()
         self.output_edit.setPlaceholderText("Output Text (để trống = dùng Source)")
         self.output_edit.setToolTip("Giá trị xuất ra văn bản. Nếu khác Source Value → tự động đánh dấu tùy chỉnh")
-        self.output_edit.textChanged.connect(self._on_output_changed)
+        self.output_edit.edited.connect(self._on_output_changed)
         layout.addWidget(self.output_edit, 1)
         
         # Customized indicator
@@ -75,6 +150,11 @@ class FieldRowWidget(QWidget):
         self.source_edit.blockSignals(False)
         self.output_edit.blockSignals(False)
     
+    def apply_linked_value(self, value: str):
+        """Duoc goi khi o khoa (lien ket danh muc) doi: dat ca Source va Output, luu 1 lan."""
+        self.set_values(value, value, 0)
+        self._emit_change()
+
     def _on_source_changed(self, text: str):
         # If output is empty and not customized, mirror source to output
         if not self._output_customized and not self.output_edit.text():
@@ -146,6 +226,9 @@ class DocumentEditor(QWidget):
         
         self._dirty_fields = {}  # field_id -> values dict
         self._row_widgets = {}  # field_id -> FieldRowWidget
+        self._key_by_id = {f['id']: f.get('internal_key') for f in fields}
+        self._row_by_key = {}  # internal_key -> FieldRowWidget
+        self._links = self._load_links()
         
         self._setup_ui()
         self._populate_fields()
@@ -194,11 +277,20 @@ class DocumentEditor(QWidget):
         scroll.setWidget(self.fields_container)
         layout.addWidget(scroll)
     
+    def _load_links(self) -> Dict:
+        """Lien ket truong <-> danh muc; loi danh muc khong duoc lam hong form."""
+        try:
+            return field_links.resolve_links(self.fields)
+        except Exception as e:
+            logger.warning(f"Khong nap duoc lien ket danh muc: {e}")
+            return {'combos': {}, 'deps': {}}
+
     def _populate_fields(self):
         # Clear existing
         for widget in self._row_widgets.values():
             widget.deleteLater()
         self._row_widgets.clear()
+        self._row_by_key.clear()
         
         # Add fields in sort_order
         sorted_fields = sorted(self.fields, key=lambda f: f.get('sort_order', 0))
@@ -210,7 +302,9 @@ class DocumentEditor(QWidget):
             field_id = field['id']
             fv = self.field_values.get(field_id, {})
             
-            row = FieldRowWidget(field)
+            combo = self._links['combos'].get(field.get('internal_key'))
+            items = [e['name'] for e in combo['entries']] if combo else None
+            row = FieldRowWidget(field, items=items)
             row.value_changed.connect(self._on_field_changed)
             
             row.set_values(
@@ -221,7 +315,18 @@ class DocumentEditor(QWidget):
             
             self.fields_layout.insertWidget(self.fields_layout.count() - 1, row)
             self._row_widgets[field_id] = row
+            self._row_by_key[field.get('internal_key')] = row
     
+    def _apply_links(self, field_id: int, source: str):
+        """Nguoi dung doi o khoa -> tu dien cac o phu thuoc theo danh muc."""
+        key = self._key_by_id.get(field_id)
+        if key not in self._links['combos']:
+            return
+        for dep_key, value in field_links.lookup(self._links, key, source).items():
+            row = self._row_by_key.get(dep_key)
+            if row is not None:
+                row.apply_linked_value(value)
+
     def _on_field_changed(self, field_id: int, source: str, output: str, customized: bool):
         """Track dirty fields for auto-save."""
         self._dirty_fields[field_id] = {
@@ -229,6 +334,7 @@ class DocumentEditor(QWidget):
             'output_text': output,
             'output_is_customized': 1 if customized else 0
         }
+        self._apply_links(field_id, source)
         self._save_timer.start()
         self.btn_save.setEnabled(True)
         self.status_label.setText("Đã thay đổi - tự động lưu sau 0.5s...")

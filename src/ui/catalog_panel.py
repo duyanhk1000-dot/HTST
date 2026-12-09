@@ -228,13 +228,8 @@ class CatalogPanel(QWidget):
         
         # Select type first
         self.add_type_combo = QComboBox()
-        type_map = [
-            ('hang_hoa', 'Hàng hóa'),
-            ('nha_thau', 'Nhà thầu'),
-            ('kho', 'Kho'),
-            ('phong_ban', 'Phòng ban'),
-            ('nguoi_ky', 'Người ký')
-        ]
+        # Lấy loại danh mục từ DB (thêm loại mới không cần sửa code)
+        type_map = [(t['type_code'], t['type_name']) for t in get_catalog_types()]
         
         for code, name in type_map:
             self.add_type_combo.addItem(name, code)
@@ -249,11 +244,15 @@ class CatalogPanel(QWidget):
         self.name_input.setPlaceholderText("Tên mục (bắt buộc)")
         
         self.notes_input = QLineEdit()
-        self.notes_input.setPlaceholderText("Ghi chú (tùy chọn)")
+        self.notes_input.setPlaceholderText(
+            "Dữ liệu liên kết (tùy chọn), VD: dia_chi=Hà Nội; sdt=0901234567")
+        self.notes_input.setToolTip(
+            "Các cột này tự điền vào văn bản khi chọn mục. "
+            "Dạng: tên_cột=giá trị; tên_cột=giá trị  (hoặc JSON)")
         
         form_layout.addRow("Mã:", self.code_input)
         form_layout.addRow("Tên:", self.name_input)
-        form_layout.addRow("Ghi chú:", self.notes_input)
+        form_layout.addRow("Dữ liệu liên kết:", self.notes_input)
         
         # Buttons
         button_layout = QHBoxLayout()

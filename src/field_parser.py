@@ -1,136 +1,113 @@
 #!/usr/bin/env python3
 """
-field_parser.py - Template field detection & normalization
-SRS v4.0 §4.3: Run-level scanning for split placeholders
+field_parser.py - Phat hien & chuan hoa truong tu cac the {{...}} cua mau DOCX.
+
+Thay doi so voi ban cu:
+  * Quet qua docx_engine: phu than bai, bang long nhau, textbox, header, footer,
+    footnote, endnote; the bi chia run van nhan dien; khong con "the ma" ghep
+    qua nhieu doan; giu dung thu tu xuat hien.
+  * Ho tro tuy chon trong the: {{ten|ml}}, {{ngay|date}}, {{tien|tien}}, {{x|bat}},
+    {{kho|ds:kho}}, {{diachi|lay:kho.dia_chi}}.
+  * Suy doan kieu truong theo TU (khong theo chuoi con) nen 'noi_dung' khong
+    con bi coi la checkbox, 'nguoi_giao' khong con bi coi la so.
 """
-import re
 import json
-from typing import List, Dict, Optional, Tuple
-from pathlib import Path
-from docx import Document
-from docx.oxml.ns import qn
+import re
+from typing import Dict, List
+
+from docx_engine import TAG_RE, normalize_key, scan_tags, split_tag, strip_accents
+
+_DATE_TOKENS = {"ngay", "thang", "nam", "date"}
+_NUMBER_TOKENS = {"tien", "gia", "dongia", "thanhtien", "soluong", "sl",
+                  "amount", "count", "num", "number", "tong"}
+_SELECT_TOKENS = {"loai", "type", "select", "chon"}
+_CHECK_TOKENS = {"bool", "check", "co", "khong", "yes", "no"}
 
 
 class FieldParser:
-    """Detect and normalize template placeholders from DOCX files."""
-    
-    # Pattern: {{key}} or {{ key }} with optional whitespace
-    PLACEHOLDER_PATTERN = re.compile(r'\{\{\s*([^{}]+?)\s*\}\}')
-    
+    """Phat hien va chuan hoa the tu file DOCX."""
+
+    PLACEHOLDER_PATTERN = TAG_RE  # giu ten cu cho tuong thich
+
     def __init__(self):
         self._fields: List[Dict] = []
-    
+
     def parse_document(self, docx_path: str) -> List[Dict]:
-        """
-        Scan DOCX for placeholders at run-level (handles split runs).
-        Returns list of unique fields with normalized keys.
-        """
-        doc = Document(docx_path)
-        self._fields = []
-        
-        # Collect all text runs with their parent paragraph info
-        runs_data = []
-        for para_idx, para in enumerate(doc.paragraphs):
-            for run_idx, run in enumerate(para.runs):
-                if run.text:
-                    runs_data.append({
-                        'text': run.text,
-                        'para_idx': para_idx,
-                        'run_idx': run_idx,
-                        'element': run._element
-                    })
-        
-        # Also check tables
-        for table in doc.tables:
-            for row in table.rows:
-                for cell in row.cells:
-                    for para_idx, para in enumerate(cell.paragraphs):
-                        for run_idx, run in enumerate(para.runs):
-                            if run.text:
-                                runs_data.append({
-                                    'text': run.text,
-                                    'para_idx': para_idx,
-                                    'run_idx': run_idx,
-                                    'element': run._element,
-                                    'in_table': True
-                                })
-        
-        # Concatenate runs that might be split and find placeholders
-        full_text = ''.join(r['text'] for r in runs_data)
-        matches = list(self.PLACEHOLDER_PATTERN.finditer(full_text))
-        
-        if not matches:
-            return []
-        
-        # Map matches back to run positions for potential highlighting
-        # For now, just deduplicate and normalize
-        seen_keys = set()
-        fields = []
-        
-        for match in matches:
-            raw_label = match.group(0)          # {{ten_doanh_nghiep}}
-            internal_key = match.group(1).strip()  # ten_doanh_nghiep
-            
-            # Normalize: lowercase, underscores, remove special chars
-            normalized_key = self._normalize_key(internal_key)
-            
-            if normalized_key not in seen_keys:
-                seen_keys.add(normalized_key)
-                fields.append({
-                    'label': raw_label,
-                    'internal_key': normalized_key,
-                    'original_key': internal_key,
-                    'field_type': self._infer_type(internal_key),
-                    'required': 0,
-                    'visible': 1,
-                    'sort_order': len(fields)
-                })
-        
+        by_key: Dict[str, Dict] = {}
+        for raw in scan_tags(docx_path):
+            name, opts = split_tag(raw)
+            key = normalize_key(name)
+            if not key:
+                continue
+            item = by_key.setdefault(key, {"name": name, "raw": raw, "opts": []})
+            for o in opts:                      # gop tuy chon tu moi lan xuat hien
+                if o not in item["opts"]:
+                    item["opts"].append(o)
+
+        fields: List[Dict] = []
+        for key, item in by_key.items():
+            opts = item["opts"]
+            label = item["raw"] if not opts else "{{" + item["name"] + "|" + "|".join(opts) + "}}"
+            fields.append({
+                "label": label,
+                "internal_key": key,
+                "original_key": item["name"],
+                "field_type": self._type_from_options(opts) or self._infer_type(item["name"]),
+                "required": 1 if "bat" in opts else 0,
+                "visible": 1,
+                "sort_order": len(fields),
+                "options": opts,
+            })
         self._fields = fields
         return fields
-    
+
+    # ---- kieu truong ----
+    @staticmethod
+    def _type_from_options(opts: List[str]) -> str:
+        for o in opts:
+            if o == "ml":
+                return "multiline"
+            if o == "date":
+                return "date"
+            if o == "tien":
+                return "number"
+            if o.startswith("ds:"):
+                return "select"
+        return ""
+
     def _normalize_key(self, key: str) -> str:
-        """Normalize placeholder key to valid identifier."""
-        # Replace spaces with underscore, remove non-alphanumeric except underscore
-        normalized = re.sub(r'[^\w\s]', '', key)
-        normalized = re.sub(r'\s+', '_', normalized.strip())
-        return normalized.lower()
-    
+        return normalize_key(key)
+
     def _infer_type(self, key: str) -> str:
-        """Infer field type from key name."""
-        key_lower = key.lower()
-        if any(x in key_lower for x in ['date', 'ngay', 'thang', 'nam']):
-            return 'date'
-        if any(x in key_lower for x in ['num', 'so_', 'count', 'amount', 'tien', 'gia']):
-            return 'number'
-        if any(x in key_lower for x in ['select', 'chọn', 'loai', 'type']):
-            return 'select'
-        if any(x in key_lower for x in ['bool', 'check', 'có', 'khong', 'yes', 'no']):
-            return 'checkbox'
-        return 'text'
-    
+        tokens = set(re.split(r"[^a-z0-9]+", strip_accents(key).lower()))
+        if tokens & _DATE_TOKENS:
+            return "date"
+        if tokens & _NUMBER_TOKENS:
+            return "number"
+        if tokens & _SELECT_TOKENS:
+            return "select"
+        if tokens & _CHECK_TOKENS:
+            return "checkbox"
+        return "text"
+
     def get_fields_json(self) -> str:
-        """Return fields as JSON string for storage."""
         return json.dumps(self._fields, ensure_ascii=False, indent=2)
-    
+
     @staticmethod
     def load_fields_json(json_str: str) -> List[Dict]:
-        """Load fields from JSON string."""
         return json.loads(json_str) if json_str else []
 
 
 def parse_template_fields(docx_path: str) -> List[Dict]:
-    """Convenience function to parse template fields."""
-    parser = FieldParser()
-    return parser.parse_document(docx_path)
+    return FieldParser().parse_document(docx_path)
 
 
 if __name__ == "__main__":
     import sys
     if len(sys.argv) > 1:
-        fields = parse_template_fields(sys.argv[1])
-        print(f"Found {len(fields)} fields:")
-        for f in fields:
+        fs = parse_template_fields(sys.argv[1])
+        print(f"Found {len(fs)} fields:")
+        for f in fs:
             print(f"  {f['label']} -> {f['internal_key']} ({f['field_type']})")
     else:
         print("Usage: python field_parser.py <docx_file>")

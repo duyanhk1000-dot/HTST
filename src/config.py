@@ -29,7 +29,7 @@ for dir_path in [DATA_DIR, TEMPLATES_DIR, OUTPUTS_DIR, BACKUPS_DIR, CONVERTED_DI
 # Cấu hình ứng dụng
 CONFIG = {
     "app_name": "HTST - Hỗ Trợ Soạn Thảo",
-    "version": "3.1.0",
+    "version": "4.1.0",
     "default_year": 2026,
     "max_template_size_mb": 50,
     "date_format": "%d/%m/%Y",
