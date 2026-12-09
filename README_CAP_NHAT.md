@@ -10,6 +10,10 @@ Chep de len thu muc `src/` cua du an (giu nguyen cau truc):
 | src/field_links.py | MOI | Lien ket o chon <-> danh muc (ds:, lay:) |
 | src/ui/document_editor.py | THAY | O chon, o nhieu dong, tu dien o phu thuoc |
 | src/ui/catalog_panel.py | THAY | Them loai tu DB; o "Du lieu lien ket" |
+| src/ui/document_panel.py | SUA LOI | Het vong lap mo hop thoai "Cau hinh mau" khi vao Tao van ban moi |
+| src/ui/main_window.py | SUA LOI | Chon mau trong danh sach khong con mo hop thoai cau hinh |
+| src/ui/template_config_dialog.py | SUA | Them kieu truong 'multiline' (luu cau hinh khong lam mat {{x|ml}}) |
+| src/templates.py | SUA LOI | get_all_templates thieu cot fields_schema nen so truong luon hien 0 |
 | tests/test_docx_engine.py | MOI | 11 test (python -m unittest tests.test_docx_engine -v) |
 
 Khong can doi DB, khong can them bang. docxtpl co the go khoi requirements.txt

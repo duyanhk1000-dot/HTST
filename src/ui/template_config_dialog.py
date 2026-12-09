@@ -19,7 +19,7 @@ class TemplateConfigDialog(QDialog):
     
     config_saved = Signal(list)  # Emits list of field configs
     
-    FIELD_TYPES = ['text', 'number', 'date', 'select', 'checkbox']
+    FIELD_TYPES = ['text', 'multiline', 'number', 'date', 'select', 'checkbox']
     
     def __init__(self, template_id: int, template_name: str, fields: List[Dict], 
                  defaults: List[Dict], parent=None):

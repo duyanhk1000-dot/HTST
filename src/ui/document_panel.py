@@ -103,16 +103,29 @@ class DocumentPanel(QWidget):
         try:
             from templates import get_all_templates
             self._templates_cache = get_all_templates()
+            keep_id = self._current_template_id  # giữ mẫu đang chọn khi làm mới
             
-            self.template_combo.clear()
-            self.template_combo.addItem("-- Chọn mẫu --", None)
-            for t in self._templates_cache:
-                self.template_combo.addItem(f"{t['name']} (v{t['version']}, {t['fields_count']} fields)", t['id'])
+            # Chặn tín hiệu khi dựng lại combo: tránh gọi _on_template_changed nhiều lần
+            self.template_combo.blockSignals(True)
+            try:
+                self.template_combo.clear()
+                self.template_combo.addItem("-- Chọn mẫu --", None)
+                for t in self._templates_cache:
+                    self.template_combo.addItem(f"{t['name']} (v{t['version']}, {t['fields_count']} fields)", t['id'])
+                
+                target = 0
+                if self._templates_cache:
+                    idx = self.template_combo.findData(keep_id) if keep_id else -1
+                    target = idx if idx >= 0 else 1  # không có mẫu cũ -> chọn mẫu đầu
+                self.template_combo.setCurrentIndex(target)
+            finally:
+                self.template_combo.blockSignals(False)
             
             if self._templates_cache:
-                self.template_combo.setCurrentIndex(1)  # Select first template
-                self._on_template_changed(1)
+                self._on_template_changed(self.template_combo.currentIndex())
             else:
+                self._current_template_id = None
+                self.table.setRowCount(0)
                 self.status_label.setText("Chưa có mẫu nào. Hãy tạo mẫu mới.")
         except Exception as e:
             self.status_label.setText(f"Lỗi tải mẫu: {e}")
@@ -122,7 +135,8 @@ class DocumentPanel(QWidget):
         if template_id:
             self._current_template_id = template_id
             self._load_drafts()
-            self.template_selected.emit(template_id)
+            # KHÔNG phát template_selected ở đây: MainWindow nối tín hiệu đó với việc
+            # mở hộp thoại "Cấu hình mẫu" -> gây vòng lặp vô hạn mỗi lần refresh().
         else:
             self._current_template_id = None
             self.table.setRowCount(0)

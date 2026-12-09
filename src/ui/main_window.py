@@ -387,9 +387,8 @@ class MainWindow(QMainWindow):
             # New template requested
             self.template_panel.new_template()
             self._activate_panel('templates')
-        else:
-            self.template_panel.load_template(template_id)
-            self._activate_panel('templates')
+        # Chọn mẫu trong danh sách chỉ đổi danh sách bản nháp (xử lý trong DocumentPanel).
+        # Mở "Cấu hình mẫu" chỉ khi người dùng bấm nút Cấu hình ở màn hình Mẫu.
     
     def _on_template_saved(self, template_id: int):
         """Refresh overview and document panel when template saved."""

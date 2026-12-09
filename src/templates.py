@@ -158,7 +158,7 @@ def get_all_templates() -> List[Dict]:
     conn = get_db_connection()
     try:
         rows = conn.execute(
-            """SELECT id, name, file_path, version, created_at, updated_at 
+            """SELECT id, name, file_path, version, fields_schema, created_at, updated_at 
                FROM templates ORDER BY updated_at DESC"""
         ).fetchall()
         templates = []
